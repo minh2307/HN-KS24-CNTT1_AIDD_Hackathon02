@@ -3,6 +3,7 @@ package com.lenshub.service;
 import com.lenshub.dto.CreateRentalRequest;
 import com.lenshub.exception.ApiException;
 import com.lenshub.model.Device;
+import com.lenshub.model.DeviceCategory;
 import com.lenshub.model.Rental;
 import com.lenshub.model.RentalStatus;
 import com.lenshub.repository.DeviceRepository;
@@ -57,7 +58,7 @@ public class RentalService {
     return deviceRepository.findAllByOrderByIdAsc();
   }
 
-  public List<Rental> listRentals(String statusFilter, String dateFilter) {
+  public List<Rental> listRentals(String statusFilter, String dateFilter, String categoryFilter) {
     RentalStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -67,18 +68,52 @@ public class RentalService {
       }
     }
 
+    DeviceCategory category = null;
+    if (categoryFilter != null && !categoryFilter.isEmpty()) {
+      try {
+        category = DeviceCategory.valueOf(categoryFilter);
+      } catch (IllegalArgumentException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid device category filter");
+      }
+    }
+
+    LocalDate targetDate = null;
+    if (dateFilter != null && !dateFilter.isEmpty()) {
+      targetDate = parseStrictDate(dateFilter, "date");
+    }
+
     List<Rental> rentals = rentalRepository.findAllByOrderByIdAsc();
     if (status != null) {
       final RentalStatus targetStatus = status;
       rentals = rentals.stream().filter(r -> r.getStatus() == targetStatus).toList();
     }
-    if (dateFilter != null && !dateFilter.isEmpty()) {
-      final LocalDate targetDate = LocalDate.parse(dateFilter);
+    if (category != null) {
+      final DeviceCategory targetCategory = category;
       rentals = rentals.stream()
-          .filter(r -> !r.getStartDate().isAfter(targetDate) && r.getEndDate().isAfter(targetDate))
+          .filter(r -> r.getDevice() != null && r.getDevice().getCategory() == targetCategory)
+          .toList();
+    }
+    if (targetDate != null) {
+      final LocalDate filterDate = targetDate;
+      rentals = rentals.stream()
+          .filter(r -> !r.getStartDate().isAfter(filterDate) && !r.getEndDate().isBefore(filterDate))
           .toList();
     }
     return rentals;
+  }
+
+  public Rental pickupRental(Long rentalId) {
+    Rental rental = rentalRepository.findById(rentalId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Rental not found"));
+    if (rental.getStatus() != RentalStatus.RESERVED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only RESERVED rentals can be picked up");
+    }
+    LocalDate today = getToday();
+    if (today.isBefore(rental.getStartDate()) || today.isAfter(rental.getEndDate())) {
+      throw new ApiException(HttpStatus.CONFLICT, "Pickup is only allowed within the rental period");
+    }
+    rental.setStatus(RentalStatus.PICKED_UP);
+    return rentalRepository.save(rental);
   }
 
   private boolean hasConflict(Long deviceId, LocalDate start, LocalDate end) {

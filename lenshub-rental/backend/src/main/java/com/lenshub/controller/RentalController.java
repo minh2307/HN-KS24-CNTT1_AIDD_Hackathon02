@@ -1,6 +1,7 @@
 package com.lenshub.controller;
 
 import com.lenshub.dto.CreateRentalRequest;
+import com.lenshub.exception.ApiException;
 import com.lenshub.model.Rental;
 import com.lenshub.service.RentalService;
 import java.util.List;
@@ -21,13 +22,27 @@ public class RentalController {
   @GetMapping
   public Map<String, List<Rental>> listRentals(
       @RequestParam(required = false) String status,
-      @RequestParam(required = false) String date) {
-    return Map.of("rentals", rentalService.listRentals(status, date));
+      @RequestParam(required = false) String date,
+      @RequestParam(required = false) String category,
+      @RequestParam(required = false) String type) {
+    String effectiveCategory = category;
+    if (category != null && !category.isEmpty() && type != null && !type.isEmpty() && !category.equals(type)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Conflicting category and type filters");
+    }
+    if (effectiveCategory == null || effectiveCategory.isEmpty()) {
+      effectiveCategory = type;
+    }
+    return Map.of("rentals", rentalService.listRentals(status, date, effectiveCategory));
   }
 
   @PostMapping
   public ResponseEntity<Map<String, Rental>> createRental(@RequestBody CreateRentalRequest request) {
     Rental created = rentalService.createRental(request);
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("rental", created));
+  }
+
+  @PostMapping("/{id}/pickup")
+  public Map<String, Rental> pickupRental(@PathVariable Long id) {
+    return Map.of("rental", rentalService.pickupRental(id));
   }
 }

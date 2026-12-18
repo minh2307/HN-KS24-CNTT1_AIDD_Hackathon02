@@ -7,12 +7,12 @@
 
 ## Phase 1: Mục 4.1 — Date Filter, Device Category Filter & Pickup Flow
 
-- [ ] T001 Fix inclusive date filter (`startDate <= date <= endDate`) and strict `YYYY-MM-DD` validation (`400` on invalid/nonexistent date) in `lenshub-rental/backend/src/main/java/com/lenshub/service/RentalService.java`
-- [ ] T002 Add `category` (`CAMERA` / `LENS`) filtering (`400` on invalid category, combinable with `status` and `date`) in `RentalService.java` and `RentalController.java`
-- [ ] T003 Add `MethodArgumentTypeMismatchException` / `MissingServletRequestParameterException` `400` handlers in `GlobalExceptionHandler.java`
-- [ ] T004 Implement `POST /api/rentals/{id}/pickup` (`404` missing, `409` non-`RESERVED` or outside `[startDate, endDate]`) in `RentalService.java` and `RentalController.java`
-- [ ] T005 Add device category dropdown filter and `"Nhận máy"` button with immediate list refresh in `lenshub-rental/frontend/src/api/rentalsApi.js` and `App.jsx`
-- [ ] T006 Verify Phase 1 (`curl` happy paths + `400`/`404`/`409` cases, `npm run build`) and commit: `feat(4.1): fix date filter, add device type filter and pickup flow`
+- [x] T001 Fix inclusive date filter (`startDate <= date <= endDate`) and strict `YYYY-MM-DD` validation (`400` on invalid/nonexistent date) in `lenshub-rental/backend/src/main/java/com/lenshub/service/RentalService.java`
+- [x] T002 Add `category` (`CAMERA` / `LENS`) filtering (`400` on invalid category, combinable with `status` and `date`) in `RentalService.java` and `RentalController.java`
+- [x] T003 Add `MethodArgumentTypeMismatchException` / `MissingServletRequestParameterException` `400` handlers in `GlobalExceptionHandler.java`
+- [x] T004 Implement `POST /api/rentals/{id}/pickup` (`404` missing, `409` non-`RESERVED` or outside `[startDate, endDate]`) in `RentalService.java` and `RentalController.java`
+- [x] T005 Add device category dropdown filter and `"Nhận máy"` button with immediate list refresh in `lenshub-rental/frontend/src/api/rentalsApi.js` and `App.jsx`
+- [x] T006 Verify Phase 1 (`curl` happy paths + `400`/`404`/`409` cases, `npm run build`) and commit: `feat(4.1): fix date filter, add device type filter and pickup flow`
 
 ---
 
