@@ -1,8 +1,11 @@
 package com.lenshub.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.lenshub.dto.CreateRentalRequest;
 import com.lenshub.dto.ExtendRentalRequest;
 import com.lenshub.dto.ExtendRentalResponse;
+import com.lenshub.dto.ReturnRentalRequest;
+import com.lenshub.dto.ReturnReportResponse;
 import com.lenshub.exception.ApiException;
 import com.lenshub.model.Device;
 import com.lenshub.model.DeviceCategory;
@@ -205,6 +208,83 @@ public class RentalService {
       throw new ApiException(HttpStatus.NOT_FOUND, "Rental not found");
     }
     return rentalExtensionRepository.findByRentalIdOrderByIdAsc(rentalId);
+  }
+
+  private int parseDamageFee(ReturnRentalRequest request) {
+    if (request == null || request.getDamageFee() == null || request.getDamageFee().isNull()) {
+      return 0;
+    }
+    JsonNode node = request.getDamageFee();
+    if (!node.isIntegralNumber() || !node.canConvertToInt()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "damageFee must be a non-negative integer");
+    }
+    int value = node.intValue();
+    if (value < 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "damageFee must be a non-negative integer");
+    }
+    return value;
+  }
+
+  @Transactional
+  public Rental returnRental(Long rentalId, ReturnRentalRequest request) {
+    Rental rental = rentalRepository.findById(rentalId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Rental not found"));
+
+    int damageFee = parseDamageFee(request);
+
+    if (rental.getStatus() != RentalStatus.PICKED_UP) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only PICKED_UP rentals can be returned");
+    }
+
+    LocalDate today = getToday();
+    long lateDays = Math.max(0L, ChronoUnit.DAYS.between(rental.getEndDate(), today));
+    int lateFee = 0;
+    if (lateDays > 0) {
+      long tier1Late = Math.min(lateDays, 2L);
+      long tier2Late = Math.max(0L, lateDays - 2L);
+      BigDecimal dailyRate = BigDecimal.valueOf(rental.getDevice().getDailyRate());
+      BigDecimal rawLate = dailyRate.multiply(BigDecimal.valueOf(tier1Late)).multiply(new BigDecimal("0.5"))
+          .add(dailyRate.multiply(BigDecimal.valueOf(tier2Late)));
+      int rawLateFee = roundVnd(rawLate);
+      lateFee = Math.min(rawLateFee, rental.getDeposit());
+    }
+
+    long totalDue = (long) lateFee + damageFee;
+    int refundAmount = (int) Math.max(0L, rental.getDeposit() - totalDue);
+    int extraCharge = (int) Math.max(0L, totalDue - rental.getDeposit());
+
+    rental.setLateFee(lateFee);
+    rental.setDamageFee(damageFee);
+    rental.setRefundAmount(refundAmount);
+    rental.setExtraCharge(extraCharge);
+    rental.setStatus(RentalStatus.RETURNED);
+    rental.setReturnedDate(today);
+    return rentalRepository.save(rental);
+  }
+
+  public ReturnReportResponse getReturnReport(String fromRaw, String toRaw) {
+    LocalDate from = parseStrictDate(fromRaw, "from");
+    LocalDate to = parseStrictDate(toRaw, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must not be after to");
+    }
+
+    List<Rental> returned = rentalRepository.findByStatusAndReturnedDateBetweenOrderByIdAsc(
+        RentalStatus.RETURNED, from, to);
+    int returnedCount = returned.size();
+    int lateCount = (int) returned.stream()
+        .filter(r -> r.getReturnedDate() != null && r.getReturnedDate().isAfter(r.getEndDate()))
+        .count();
+    int lateRate = returnedCount == 0
+        ? 0
+        : BigDecimal.valueOf(lateCount)
+            .multiply(BigDecimal.valueOf(100))
+            .divide(BigDecimal.valueOf(returnedCount), 0, RoundingMode.HALF_UP)
+            .intValueExact();
+    long revenue = returned.stream()
+        .mapToLong(r -> (long) r.getRentalFee() + r.getExtensionFee() + r.getLateFee() + r.getDamageFee())
+        .sum();
+    return new ReturnReportResponse(from.toString(), to.toString(), returnedCount, lateCount, lateRate, revenue);
   }
 
   public Rental createRental(CreateRentalRequest request) {

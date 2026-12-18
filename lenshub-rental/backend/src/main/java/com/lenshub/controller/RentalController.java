@@ -3,6 +3,7 @@ package com.lenshub.controller;
 import com.lenshub.dto.CreateRentalRequest;
 import com.lenshub.dto.ExtendRentalRequest;
 import com.lenshub.dto.ExtendRentalResponse;
+import com.lenshub.dto.ReturnRentalRequest;
 import com.lenshub.exception.ApiException;
 import com.lenshub.model.Rental;
 import com.lenshub.model.RentalExtension;
@@ -59,5 +60,12 @@ public class RentalController {
   @GetMapping("/{id}/extensions")
   public Map<String, List<RentalExtension>> getRentalExtensions(@PathVariable Long id) {
     return Map.of("history", rentalService.getRentalExtensions(id));
+  }
+
+  @PostMapping("/{id}/return")
+  public Map<String, Rental> returnRental(
+      @PathVariable Long id,
+      @RequestBody(required = false) ReturnRentalRequest request) {
+    return Map.of("rental", rentalService.returnRental(id, request));
   }
 }

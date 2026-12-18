@@ -28,11 +28,11 @@
 
 ## Phase 3: Mục 4.3 — Rental Return Settlement & Return Report
 
-- [ ] T012 Create `ReturnRentalRequest` (strict integer `damageFee >= 0` validation) and `ReturnReportResponse` DTOs in `lenshub-rental/backend/src/main/java/com/lenshub/dto/`
-- [ ] T013 Add repository query in `RentalRepository.java` and implement `POST /api/rentals/{id}/return` (early-return no-refund rule, tiered 50%/100% late fee capped at deposit, settlement calculation, `RETURNED` status + `returnedDate = TODAY`) in `RentalService.java` and `RentalController.java`
-- [ ] T014 Create `ReportController.java` and implement `GET /api/reports/returns?from=YYYY-MM-DD&to=YYYY-MM-DD` (`400` validation, `returnedCount`, `lateCount`, integer `lateRate`, `revenue`) in `RentalService.java`
-- [ ] T015 Add `"Trả máy"` action (with `damageFee` input and settlement result display) and `"Báo cáo trả máy"` UI section in `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, and `styles.css`
-- [ ] T016 Verify Phase 3 (`curl` on-time, early return, 1–2d late, >=3d late/deposit cap, `damageFee`, bad `damageFee`, post-return `409`, report valid & invalid params, `npm run build`) and commit: `feat(4.3): implement rental return settlement and return report`
+- [x] T012 Create `ReturnRentalRequest` (strict integer `damageFee >= 0` validation) and `ReturnReportResponse` DTOs in `lenshub-rental/backend/src/main/java/com/lenshub/dto/`
+- [x] T013 Add repository query in `RentalRepository.java` and implement `POST /api/rentals/{id}/return` (early-return no-refund rule, tiered 50%/100% late fee capped at deposit, settlement calculation, `RETURNED` status + `returnedDate = TODAY`) in `RentalService.java` and `RentalController.java`
+- [x] T014 Create `ReportController.java` and implement `GET /api/reports/returns?from=YYYY-MM-DD&to=YYYY-MM-DD` (`400` validation, `returnedCount`, `lateCount`, integer `lateRate`, `revenue`) in `RentalService.java`
+- [x] T015 Add `"Trả máy"` action (with `damageFee` input and settlement result display) and `"Báo cáo trả máy"` UI section in `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, and `styles.css`
+- [x] T016 Verify Phase 3 (`curl` on-time, early return, 1–2d late, >=3d late/deposit cap, `damageFee`, bad `damageFee`, post-return `409`, report valid & invalid params, `npm run build`) and commit: `feat(4.3): implement rental return settlement and return report`
 
 ---
 

@@ -6,7 +6,9 @@ import {
   fetchHealth,
   fetchRentalExtensions,
   fetchRentals,
+  fetchReturnReport,
   pickupRental,
+  returnRental,
 } from "./api/rentalsApi";
 
 const INITIAL_FORM = {
@@ -36,6 +38,10 @@ export default function App() {
   const [extendDate, setExtendDate] = useState("");
   const [openHistoryId, setOpenHistoryId] = useState(null);
   const [historyByRental, setHistoryByRental] = useState({});
+  const [returningId, setReturningId] = useState(null);
+  const [damageFeeInput, setDamageFeeInput] = useState("0");
+  const [reportRange, setReportRange] = useState({ from: "2026-12-01", to: "2026-12-31" });
+  const [report, setReport] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -117,6 +123,41 @@ export default function App() {
     }
   }
 
+  function openReturn(rental) {
+    setReturningId(rental.id);
+    setDamageFeeInput("0");
+  }
+
+  async function submitReturn(id) {
+    const trimmed = String(damageFeeInput).trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setBanner({ type: "err", text: "Phí hư hỏng phải là số nguyên không âm" });
+      return;
+    }
+    try {
+      const data = await returnRental(id, Number(trimmed));
+      const r = data.rental;
+      setReturningId(null);
+      setBanner({
+        type: "ok",
+        text: `Đã trả đơn #${r.id} · Phạt trễ: ${money(r.lateFee)} · Hư hỏng: ${money(r.damageFee)} · Hoàn cọc: ${money(r.refundAmount)} · Thu thêm: ${money(r.extraCharge)}`,
+      });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleViewReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchReturnReport(reportRange.from, reportRange.to);
+      setReport(data);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   return (
     <div>
       <h1>LensHub</h1>
@@ -170,7 +211,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Thiết bị</th><th>Khách</th><th>Thời gian</th><th>Tiền thuê</th><th>Cọc</th><th>Trạng thái</th><th>Quyết toán</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -187,6 +228,11 @@ export default function App() {
                     <td>{money(rental.rentalFee + rental.extensionFee)}</td>
                     <td>{money(rental.deposit)}</td>
                     <td>{STATUS_LABELS[rental.status] || rental.status}</td>
+                    <td>
+                      {rental.status === "RETURNED"
+                        ? `Trả ${rental.returnedDate} · Trễ: ${money(rental.lateFee)} · Hư hỏng: ${money(rental.damageFee)} · Hoàn: ${money(rental.refundAmount)} · Thu thêm: ${money(rental.extraCharge)}`
+                        : "—"}
+                    </td>
                     <td className="actions-cell">
                       {rental.status === "RESERVED" && (
                         <button type="button" onClick={() => handlePickup(rental.id)}>
@@ -198,6 +244,11 @@ export default function App() {
                           Gia hạn ({rental.extensionCount}/2)
                         </button>
                       )}
+                      {rental.status === "PICKED_UP" && (
+                        <button type="button" onClick={() => openReturn(rental)}>
+                          Trả máy
+                        </button>
+                      )}
                       <button type="button" className="secondary" onClick={() => toggleHistory(rental.id)}>
                         Lịch sử gia hạn
                       </button>
@@ -205,7 +256,7 @@ export default function App() {
                   </tr>
                   {extendingId === rental.id && (
                     <tr>
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className="inline-panel">
                           <span>Gia hạn đơn #{rental.id} (hiện tại kết thúc {rental.endDate}):</span>
                           <input
@@ -223,9 +274,31 @@ export default function App() {
                       </td>
                     </tr>
                   )}
+                  {returningId === rental.id && (
+                    <tr>
+                      <td colSpan={9}>
+                        <div className="inline-panel">
+                          <span>Trả máy đơn #{rental.id} · Phí hư hỏng (VND):</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={damageFeeInput}
+                            onChange={(e) => setDamageFeeInput(e.target.value)}
+                          />
+                          <button type="button" onClick={() => submitReturn(rental.id)}>
+                            Xác nhận trả máy
+                          </button>
+                          <button type="button" className="secondary" onClick={() => setReturningId(null)}>
+                            Huỷ
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )}
                   {openHistoryId === rental.id && (
                     <tr>
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className="inline-panel">
                           <strong>Lịch sử gia hạn đơn #{rental.id}:</strong>
                           {historyItems.length === 0 ? (
@@ -248,6 +321,49 @@ export default function App() {
             })}
           </tbody>
         </table>
+      </div>
+
+      <div className="card">
+        <h3>Báo cáo trả máy</h3>
+        <form className="filter-row" onSubmit={handleViewReport}>
+          <label>
+            Từ ngày{" "}
+            <input
+              type="date"
+              value={reportRange.from}
+              onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })}
+            />
+          </label>
+          <label>
+            Đến ngày{" "}
+            <input
+              type="date"
+              value={reportRange.to}
+              onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {report && (
+          <div className="report-grid">
+            <div className="report-stat">
+              <div className="label">Số đơn đã trả</div>
+              <div className="value">{report.returnedCount}</div>
+            </div>
+            <div className="report-stat">
+              <div className="label">Số đơn trả trễ</div>
+              <div className="value">{report.lateCount}</div>
+            </div>
+            <div className="report-stat">
+              <div className="label">Tỉ lệ trả trễ</div>
+              <div className="value">{report.lateRate}%</div>
+            </div>
+            <div className="report-stat">
+              <div className="label">Tổng doanh thu</div>
+              <div className="value">{money(report.revenue)}</div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
