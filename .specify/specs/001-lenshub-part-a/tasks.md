@@ -38,5 +38,5 @@
 
 ## Phase 4: Final Verification & Git Audit
 
-- [ ] T017 Re-verify baseline features (`GET /api/devices`, `GET /api/rentals`, `POST /api/rentals`, overlap blocking, status filter) and `npm run build` (`0` errors)
-- [ ] T018 Run and record `git status`, `git log --oneline`, and `git diff --stat <first-commit>..HEAD`, confirming `sample-agent.diff`, `init.sql`, `.env` (`LENSHUB_TODAY=2026-12-21`) untouched and build/dependency artifacts untracked
+- [x] T017 Re-verify baseline features (`GET /api/devices`, `GET /api/rentals`, `POST /api/rentals`, overlap blocking, status filter) and `npm run build` (`0` errors)
+- [x] T018 Run and record `git status`, `git log --oneline`, and `git diff --stat <first-commit>..HEAD`, confirming `sample-agent.diff`, `init.sql`, `.env` (`LENSHUB_TODAY=2026-12-21`) untouched and build/dependency artifacts untracked
