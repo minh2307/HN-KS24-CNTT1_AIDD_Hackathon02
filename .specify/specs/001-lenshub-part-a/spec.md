@@ -171,7 +171,68 @@ Existing baseline behavior that MUST remain fully functional:
 
 ---
 
-## Section 5: Acceptance Criteria & Verification Matrix
+## Section 5: Acceptance Criteria, Edge Cases & Verification Matrix
+
+### 5.1 Explicit Edge Cases Checklist (Các trường hợp biên)
+
+#### Mục 4.1 — Date Filter, Device Type Filter & Pickup Flow
+- **Date filter boundaries:**
+  - `date == startDate` and `date == endDate` MUST both be included (`startDate <= date <= endDate`).
+  - Malformed or nonexistent calendar dates (`2026-13-01`, `2026-02-29` in non-leap year 2026, `2026-12-1`, `"abc"`) MUST return `400` `{ "error": "..." }` and never `500`.
+- **Category filter & combinations:**
+  - `status`, `date`, and `category` MUST work independently and simultaneously (`AND` semantics).
+  - Non-empty values outside `CAMERA` / `LENS` (including lowercase `camera` or unknown `DRONE`) MUST return `400`.
+- **Pickup boundaries:**
+  - `TODAY == startDate` and `TODAY == endDate` are valid pickup dates (`200`, `status -> PICKED_UP`).
+  - `TODAY < startDate` (not yet started) or `TODAY > endDate` (expired/overdue) MUST return `409`.
+  - Pickup on `PICKED_UP`, `RETURNED`, or `CANCELLED` rentals MUST return `409`.
+  - Non-existent rental ID -> `404`; non-numeric rental ID (e.g., `/api/rentals/abc/pickup`) -> `400`.
+
+#### Mục 4.2 — Tiered Rental Extension & MySQL History
+- **`addedDays` boundaries:**
+  - `newEndDate <= current endDate` (`addedDays <= 0`) -> `400`.
+  - `addedDays = 1` or `3`: 100% of `dailyRate` per day (`200`).
+  - `addedDays = 4` or `7`: days 1–3 at 100% + days 4–7 at 80% (`200`).
+  - `addedDays >= 8` -> `400`.
+  - Each extension resets tiered counting independently (e.g., a 2nd extension of 2 days is charged at 100% per day, not 80%).
+- **State, overdue & limit boundaries:**
+  - `endDate == TODAY` (last day of rental, not overdue) is allowed (`200` if no other block); `endDate < TODAY` is overdue (`409`).
+  - `extensionCount == 1` is allowed (increments to `2`); `extensionCount >= 2` -> `409`.
+  - Extensions on `RETURNED` or `CANCELLED` rentals -> `409`.
+- **Overlap & rounding boundaries:**
+  - Overlapping another `RESERVED` or `PICKED_UP` rental on the same device even on a single boundary day (`newEndDate == other.startDate`) -> `409`.
+  - Overlapping `CANCELLED` or `RETURNED` rentals on the same device MUST be ignored (allowed).
+  - Self-overlap MUST be excluded (`other.id != rental.id`).
+  - Non-divisible `dailyRate` (e.g., `123456 * 0.8 = 98764.8`) MUST round `HALF_UP` to integer VND (`98765`).
+- **Persistence & history boundaries:**
+  - On a fresh database initialized from `init.sql`, backend startup auto-creates `rental_extensions` via JPA `ddl-auto: update`.
+  - `GET /api/rentals/{id}/extensions`: unknown ID -> `404`; existing rental with 0 extensions -> `200` `{ "history": [] }`.
+
+#### Mục 4.3 — Return Settlement & Return Report
+- **Early & on-time boundaries:**
+  - Early return (`TODAY < endDate`): NO rental fee refund, `lateDays = 0`, `lateFee = 0`, deposit settled against `damageFee`, `returnedDate = TODAY`.
+  - On-time return (`TODAY == endDate`): `lateDays = 0`, `lateFee = 0`.
+- **Late fee & deposit cap boundaries:**
+  - `lateDays = 1` -> `roundHalfUp(dailyRate * 0.5)`; `lateDays = 2` -> `roundHalfUp(2 * dailyRate * 0.5)`; `lateDays = 3` -> `roundHalfUp(2 * dailyRate * 0.5 + dailyRate)`.
+  - When `rawLateFee > deposit`, `lateFee` MUST be capped at `deposit`.
+- **`damageFee` input boundaries:**
+  - Omitted request body, omitted `damageFee`, or `damageFee: null` -> defaults to `0`.
+  - `damageFee = 0` -> valid (`200`).
+  - Negative (`-1`), decimal (`100.5`), string (`"100"`), or boolean (`true`) -> `400`.
+- **Settlement boundaries:**
+  - `totalDue < deposit` -> `refundAmount = deposit - totalDue`, `extraCharge = 0`.
+  - `totalDue == deposit` -> `refundAmount = 0`, `extraCharge = 0`.
+  - `totalDue > deposit` (e.g., `lateFee == deposit` and `damageFee > 0`) -> `refundAmount = 0`, `extraCharge = totalDue - deposit`.
+- **Post-return immutability:**
+  - Calling `pickup`, `extend`, or `return` again on a `RETURNED` rental MUST return `409`.
+- **Return report boundaries:**
+  - `from == to` (single-day range, inclusive) -> `200`.
+  - `from > to`, missing `from`/`to`, or invalid calendar date -> `400`.
+  - Empty range (`returnedCount = 0`) -> `lateCount = 0`, `lateRate = 0`, `revenue = 0`.
+  - `returnedDate` matching exact `from` or `to` boundary MUST be included; non-`RETURNED` rentals MUST be excluded.
+  - `lateRate` rounds `HALF_UP` to integer percent (e.g., `1/3 -> 33`, `2/3 -> 67`).
+
+### 5.2 Verification Matrix
 
 | Area | Scenario | Expected Result |
 | --- | --- | --- |
@@ -196,3 +257,16 @@ Existing baseline behavior that MUST remain fully functional:
 | 4.3 Return | Non-`PICKED_UP` rental, or post-return pickup/extend | `409` |
 | 4.3 Report | `GET /api/reports/returns?from=...&to=...` | `200`, exact `returnedCount`, `lateCount`, `lateRate`, `revenue` |
 | 4.3 Report | Missing date, invalid date, or `from > to` | `400` |
+
+---
+
+## Section 6: Out of Scope / Non-Goals (Phạm vi không làm)
+
+The following items are explicitly **out of scope** for Part A and MUST NOT be implemented:
+1. **Authentication & Authorization:** No login, JWT/session auth, user accounts, or role-based access control.
+2. **External Payments & Notifications:** No online payment gateway integration, PDF invoice/receipt generation, or email/SMS alerts.
+3. **Extra Device / Rental CRUD:** No `POST`/`PUT`/`DELETE /api/devices`, and no rental editing or cancellation endpoints beyond existing starter-kit + Mục 4.1–4.3.
+4. **Pro-rata Early Return Refunds:** Early returns (`TODAY < endDate`) do NOT calculate or issue partial refunds for unused rental days (see decision in Section 4.2).
+5. **Backfilling Seed Extension Rows:** No synthetic/retroactive rows inserted into `rental_extensions` for pre-seeded rentals in `init.sql` (e.g., rentals #9 and #15 already seeded with `extension_count > 0`).
+6. **Protected Files & Config Changes:** No modifications to `sample-agent.diff`, `lenshub-rental/database/init.sql`, or `LENSHUB_TODAY=2026-12-21` in `lenshub-rental/.env`.
+7. **Frontend Library Additions / Redesign:** No external UI frameworks, routing libraries, or visual redesign beyond minimal React 18 + Vite 5 + `styles.css` additions required for Mục 4.1–4.3.

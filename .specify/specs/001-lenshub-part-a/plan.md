@@ -85,9 +85,71 @@
 
 ---
 
-## 3. Phased Execution & Commit Plan
+## 3. Phased Execution & Per-Step Verification Plan
 
-1. **Phase 1 (Mục 4.1):** Date filter fix, device category filter, pickup endpoint + UI -> verify with `curl` + `npm run build` -> commit `feat(4.1): fix date filter, add device type filter and pickup flow`.
-2. **Phase 2 (Mục 4.2):** `RentalExtension` entity + MySQL auto-DDL, tiered extend & history endpoints + UI -> verify with `curl` (after fresh `init.sql` startup) + `npm run build` -> commit `feat(4.2): implement rental extension with tiered fee and MySQL history`.
-3. **Phase 3 (Mục 4.3):** Return settlement endpoint + return report endpoint + UI -> verify with `curl` + `npm run build` -> commit `feat(4.3): implement rental return settlement and return report`.
-4. **Phase 4 (Final Audit):** Full regression verification (`POST /api/rentals`, overlap blocking, status filter, `npm run build`), `git status`, `git log --oneline`, `git diff --stat`.
+Every phase MUST complete its implementation, run all listed verification checks against the live backend (`http://localhost:8080`) and frontend (`npm run build`), verify `git status` / `git diff --cached --name-only`, and create its own commit before moving to the next phase.
+
+### Phase 1 (Mục 4.1 — Date Filter, Category Filter & Pickup Flow)
+- **Files to modify:**
+  - `lenshub-rental/backend/src/main/java/com/lenshub/service/RentalService.java`
+  - `lenshub-rental/backend/src/main/java/com/lenshub/controller/RentalController.java`
+  - `lenshub-rental/backend/src/main/java/com/lenshub/exception/GlobalExceptionHandler.java`
+  - `lenshub-rental/frontend/src/api/rentalsApi.js`
+  - `lenshub-rental/frontend/src/App.jsx`
+- **Verification commands:**
+  - Inclusive date filter (`2026-12-22` includes rentals ending `2026-12-22`): `curl -s "http://localhost:8080/api/rentals?date=2026-12-22"` -> `200` containing rentals #3 and #6.
+  - Invalid date (`2026-13-01` and `2026-02-29`): `curl -i -s "http://localhost:8080/api/rentals?date=2026-13-01"` -> `400` `{ "error": "..." }`.
+  - Category + combined filter: `curl -s "http://localhost:8080/api/rentals?category=LENS&status=PICKED_UP&date=2026-12-22"` -> `200` (only matching LENS rentals); `category=DRONE` -> `400`.
+  - Pickup flow: `POST /api/rentals/{activeReservedId}/pickup` -> `200` (`status = PICKED_UP`); `POST /api/rentals/{futureReservedId}/pickup` -> `409`; repeat pickup on `PICKED_UP` -> `409`; `POST /api/rentals/9999/pickup` -> `404`; `POST /api/rentals/abc/pickup` -> `400`.
+  - Frontend build: `cd lenshub-rental/frontend && npm run build` -> `0` errors.
+- **Commit:** `git commit -m "feat(4.1): fix date filter, add device type filter and pickup flow"`
+
+### Phase 2 (Mục 4.2 — Tiered Rental Extension & MySQL History)
+- **Files to create/modify:**
+  - `lenshub-rental/backend/src/main/java/com/lenshub/model/RentalExtension.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/repository/RentalExtensionRepository.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/dto/ExtendRentalRequest.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/dto/ExtendRentalResponse.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/service/RentalService.java`
+  - `lenshub-rental/backend/src/main/java/com/lenshub/controller/RentalController.java`
+  - `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, `styles.css`
+- **Verification commands:**
+  - Auto-DDL check on clean DB: reset DB with `init.sql`, restart backend, verify `SHOW TABLES LIKE 'rental_extensions'` returns `rental_extensions`.
+  - 1–3 day extension (100% rate) & 4–7 day extension (3×100% + rest×80%, integer VND): `POST /api/rentals/{id}/extend` -> `200` with `{ rental, fee, history }`, verify MySQL `rental_extensions` row persisted.
+  - Overlap check (touching `newEndDate` of another active rental on same device) -> `409`.
+  - Overdue rental (`endDate < TODAY`) -> `409`; 3rd extension (`extensionCount >= 2`) -> `409`.
+  - Invalid `newEndDate` (`<= endDate`, `> 7` days, `2026-13-01`) -> `400`; unknown rental -> `404`.
+  - History persistence: `GET /api/rentals/{id}/extensions` -> `200` `{ "history": [...] }` (survives page reload / F5).
+  - Frontend build: `cd lenshub-rental/frontend && npm run build` -> `0` errors.
+- **Commit:** `git commit -m "feat(4.2): implement rental extension with tiered fee and MySQL history"`
+
+### Phase 3 (Mục 4.3 — Rental Return Settlement & Return Report)
+- **Files to create/modify:**
+  - `lenshub-rental/backend/src/main/java/com/lenshub/dto/ReturnRentalRequest.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/dto/ReturnReportResponse.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/controller/ReportController.java` *(new)*
+  - `lenshub-rental/backend/src/main/java/com/lenshub/repository/RentalRepository.java`
+  - `lenshub-rental/backend/src/main/java/com/lenshub/service/RentalService.java`
+  - `lenshub-rental/backend/src/main/java/com/lenshub/controller/RentalController.java`
+  - `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, `styles.css`
+- **Verification commands:**
+  - Return cases (`POST /api/rentals/{id}/return`):
+    - Early return (`TODAY < endDate`) -> `200`, `lateFee = 0`, `rentalFee` unchanged, deposit settled vs `damageFee`.
+    - On-time return (`TODAY == endDate`) -> `200`, `lateFee = 0`.
+    - 1–2 days late (50%/day) & >= 3 days late (50% days 1–2 + 100% day 3+, hitting deposit cap) + with `damageFee > 0` yielding `extraCharge` -> `200` with exact VND fields.
+    - Invalid `damageFee` (`-1`, `100.5`, `"abc"`) -> `400`; non-`PICKED_UP` -> `409`; missing ID -> `404`.
+    - Post-return guard: `POST /api/rentals/{id}/pickup` and `/extend` on `RETURNED` rental -> `409`.
+  - Report cases (`GET /api/reports/returns`):
+    - Valid `[from, to]` & single-day `from == to` & empty range -> `200` with exact `returnedCount`, `lateCount`, `lateRate`, `revenue`.
+    - Missing param, invalid date, or `from > to` -> `400`.
+  - Frontend build: `cd lenshub-rental/frontend && npm run build` -> `0` errors.
+- **Commit:** `git commit -m "feat(4.3): implement rental return settlement and return report"`
+
+### Phase 4 (Final Regression Audit & Git Hygiene)
+- **Verification commands:**
+  - Baseline non-regression: `GET /api/devices`, `GET /api/rentals?status=RESERVED`, `POST /api/rentals` (valid -> `201`, overlapping -> `409`).
+  - Frontend build: `cd lenshub-rental/frontend && npm run build` -> `0` errors.
+  - Git & protected-file audit:
+    - `git status` (clean working tree; no `.env`, `build/`, `.gradle/`, `node_modules/`).
+    - `git log --oneline` (baseline `starter-kit` commit + Spec-Kit doc commit + 3 phase commits).
+    - `git diff --stat <first-commit>..HEAD` and `git diff <first-commit>..HEAD -- sample-agent.diff lenshub-rental/database/init.sql` (must be empty).

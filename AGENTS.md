@@ -38,12 +38,34 @@
 ---
 
 ## 4. Verification Harness
-Every phase must be verified against the running application before committing:
-1. **Backend (Java 17):**
-   - Compile and run with JDK 17 (either local JDK 17 `./gradlew bootRun` or Docker `gradle:8.10.2-jdk17-alpine` with `--network host` connecting to MySQL on `127.0.0.1:3306`).
-   - Execute `./gradlew test` (if tests exist) and real `curl` HTTP checks covering all happy paths and `400`/`404`/`409` edge cases for the phase.
-2. **Frontend (React / Vite):**
-   - Run `npm run build` inside `lenshub-rental/frontend/` and verify 0 errors.
-   - Verify no runtime or console errors when interacting with updated UI controls.
-3. **Git Audit:**
-   - Run `git status`, `git log --oneline`, and `git diff --stat <first-commit>..HEAD` to confirm clean working tree and strictly scoped changes.
+Every phase must be verified with concrete commands before committing:
+1. **Protected Files & Git Safety Check:**
+   ```bash
+   git status
+   git ls-files lenshub-rental/.env lenshub-rental/backend/build lenshub-rental/backend/.gradle lenshub-rental/frontend/node_modules
+   git diff --name-only <first-commit>..HEAD -- sample-agent.diff lenshub-rental/database/init.sql
+   ```
+   All three checks after `git status` MUST output empty results.
+2. **Backend (Java 17) Startup & Health Check:**
+   - Run with JDK 17 (host JDK 17 `./gradlew bootRun` or Docker `gradle:8.10.2-jdk17-alpine` with `--network host` against MySQL on `127.0.0.1:3306`).
+   - Verify server readiness and system date:
+     ```bash
+     curl -s http://localhost:8080/api/health
+     # Expected: {"ok":true,"today":"2026-12-21"}
+     ```
+3. **Fresh DB Auto-DDL Check (Phase 2+):**
+   ```bash
+   mysql -u "$DB_USERNAME" -p"$DB_PASSWORD" < lenshub-rental/database/init.sql
+   # Restart backend, then confirm auto-created table exists:
+   mysql -u "$DB_USERNAME" -p"$DB_PASSWORD" -D lenshub_db -e "SHOW TABLES LIKE 'rental_extensions';"
+   ```
+4. **Real `curl` API & Frontend Build Checks:**
+   - Execute `curl` requests covering every happy path and `400`/`404`/`409` edge case defined in `.specify/specs/001-lenshub-part-a/plan.md`.
+   - Build frontend and confirm zero errors:
+     ```bash
+     cd lenshub-rental/frontend && npm run build
+     ```
+5. **Final Git Audit:**
+   ```bash
+   git status && git log --oneline && git diff --stat <first-commit>..HEAD
+   ```
