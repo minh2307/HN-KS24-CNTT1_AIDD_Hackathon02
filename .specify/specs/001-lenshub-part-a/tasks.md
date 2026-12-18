@@ -18,11 +18,11 @@
 
 ## Phase 2: Mục 4.2 — Tiered Rental Extension & MySQL History
 
-- [ ] T007 Create `RentalExtension` JPA entity (`rental_extensions` table auto-created via `ddl-auto=update`) and `RentalExtensionRepository` in `lenshub-rental/backend/src/main/java/com/lenshub/`
-- [ ] T008 Create `ExtendRentalRequest` and `ExtendRentalResponse` DTOs in `lenshub-rental/backend/src/main/java/com/lenshub/dto/`
-- [ ] T009 Implement `POST /api/rentals/{id}/extend` (validation, overlap check on `[endDate+1 .. newEndDate]`, tiered 100%/80% VND calculation, transactional state + history persistence) and `GET /api/rentals/{id}/extensions` in `RentalService.java` and `RentalController.java`
-- [ ] T010 Add `"Gia hạn"` flow and F5-persistent per-rental extension history view in `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, and `styles.css`
-- [ ] T011 Verify Phase 2 against clean `init.sql` auto-DDL (`curl` 1–3 days, 4–7 days, overlap, 3rd extension, overdue, `400`/`404`/`409`, history persistence, `npm run build`) and commit: `feat(4.2): implement rental extension with tiered fee and MySQL history`
+- [x] T007 Create `RentalExtension` JPA entity (`rental_extensions` table auto-created via `ddl-auto=update`) and `RentalExtensionRepository` in `lenshub-rental/backend/src/main/java/com/lenshub/`
+- [x] T008 Create `ExtendRentalRequest` and `ExtendRentalResponse` DTOs in `lenshub-rental/backend/src/main/java/com/lenshub/dto/`
+- [x] T009 Implement `POST /api/rentals/{id}/extend` (validation, overlap check on `[endDate+1 .. newEndDate]`, tiered 100%/80% VND calculation, transactional state + history persistence) and `GET /api/rentals/{id}/extensions` in `RentalService.java` and `RentalController.java`
+- [x] T010 Add `"Gia hạn"` flow and F5-persistent per-rental extension history view in `lenshub-rental/frontend/src/api/rentalsApi.js`, `App.jsx`, and `styles.css`
+- [x] T011 Verify Phase 2 against clean `init.sql` auto-DDL (`curl` 1–3 days, 4–7 days, overlap, 3rd extension, overdue, `400`/`404`/`409`, history persistence, `npm run build`) and commit: `feat(4.2): implement rental extension with tiered fee and MySQL history`
 
 ---
 

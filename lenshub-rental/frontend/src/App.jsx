@@ -1,5 +1,13 @@
-import { useEffect, useState } from "react";
-import { createRental, fetchDevices, fetchHealth, fetchRentals, pickupRental } from "./api/rentalsApi";
+import { Fragment, useEffect, useState } from "react";
+import {
+  createRental,
+  extendRental,
+  fetchDevices,
+  fetchHealth,
+  fetchRentalExtensions,
+  fetchRentals,
+  pickupRental,
+} from "./api/rentalsApi";
 
 const INITIAL_FORM = {
   deviceId: "1",
@@ -24,6 +32,10 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", date: "", category: "" });
   const [banner, setBanner] = useState(null);
+  const [extendingId, setExtendingId] = useState(null);
+  const [extendDate, setExtendDate] = useState("");
+  const [openHistoryId, setOpenHistoryId] = useState(null);
+  const [historyByRental, setHistoryByRental] = useState({});
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -65,6 +77,41 @@ export default function App() {
       const data = await pickupRental(id);
       setBanner({ type: "ok", text: `Đã nhận máy đơn #${data.rental.id}` });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function openExtend(rental) {
+    setExtendingId(rental.id);
+    setExtendDate(rental.endDate);
+  }
+
+  async function submitExtend(id) {
+    try {
+      const data = await extendRental(id, extendDate);
+      setHistoryByRental((prev) => ({ ...prev, [id]: data.history || [] }));
+      setOpenHistoryId(id);
+      setExtendingId(null);
+      setBanner({
+        type: "ok",
+        text: `Đã gia hạn đơn #${id} (phí lần này: ${money(data.fee)}, tổng gia hạn: ${money(data.rental.extensionFee)})`,
+      });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function toggleHistory(id) {
+    if (openHistoryId === id) {
+      setOpenHistoryId(null);
+      return;
+    }
+    try {
+      const data = await fetchRentalExtensions(id);
+      setHistoryByRental((prev) => ({ ...prev, [id]: data.history || [] }));
+      setOpenHistoryId(id);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -127,24 +174,78 @@ export default function App() {
             </tr>
           </thead>
           <tbody>
-            {rentals.map((rental) => (
-              <tr key={rental.id}>
-                <td>{rental.id}</td>
-                <td>{rental.device?.name}</td>
-                <td>{rental.customerName}</td>
-                <td>{rental.startDate} → {rental.endDate}</td>
-                <td>{money(rental.rentalFee + rental.extensionFee)}</td>
-                <td>{money(rental.deposit)}</td>
-                <td>{STATUS_LABELS[rental.status] || rental.status}</td>
-                <td>
-                  {rental.status === "RESERVED" && (
-                    <button type="button" onClick={() => handlePickup(rental.id)}>
-                      Nhận máy
-                    </button>
+            {rentals.map((rental) => {
+              const canExtend = rental.status === "RESERVED" || rental.status === "PICKED_UP";
+              const historyItems = historyByRental[rental.id] || [];
+              return (
+                <Fragment key={rental.id}>
+                  <tr>
+                    <td>{rental.id}</td>
+                    <td>{rental.device?.name}</td>
+                    <td>{rental.customerName}</td>
+                    <td>{rental.startDate} → {rental.endDate}</td>
+                    <td>{money(rental.rentalFee + rental.extensionFee)}</td>
+                    <td>{money(rental.deposit)}</td>
+                    <td>{STATUS_LABELS[rental.status] || rental.status}</td>
+                    <td className="actions-cell">
+                      {rental.status === "RESERVED" && (
+                        <button type="button" onClick={() => handlePickup(rental.id)}>
+                          Nhận máy
+                        </button>
+                      )}
+                      {canExtend && (
+                        <button type="button" className="secondary" onClick={() => openExtend(rental)}>
+                          Gia hạn ({rental.extensionCount}/2)
+                        </button>
+                      )}
+                      <button type="button" className="secondary" onClick={() => toggleHistory(rental.id)}>
+                        Lịch sử gia hạn
+                      </button>
+                    </td>
+                  </tr>
+                  {extendingId === rental.id && (
+                    <tr>
+                      <td colSpan={8}>
+                        <div className="inline-panel">
+                          <span>Gia hạn đơn #{rental.id} (hiện tại kết thúc {rental.endDate}):</span>
+                          <input
+                            type="date"
+                            value={extendDate}
+                            onChange={(e) => setExtendDate(e.target.value)}
+                          />
+                          <button type="button" onClick={() => submitExtend(rental.id)}>
+                            Xác nhận gia hạn
+                          </button>
+                          <button type="button" className="secondary" onClick={() => setExtendingId(null)}>
+                            Huỷ
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
                   )}
-                </td>
-              </tr>
-            ))}
+                  {openHistoryId === rental.id && (
+                    <tr>
+                      <td colSpan={8}>
+                        <div className="inline-panel">
+                          <strong>Lịch sử gia hạn đơn #{rental.id}:</strong>
+                          {historyItems.length === 0 ? (
+                            <span>Chưa có bản ghi gia hạn nào trong cơ sở dữ liệu.</span>
+                          ) : (
+                            <ul className="history-list">
+                              {historyItems.map((item) => (
+                                <li key={item.id}>
+                                  {item.extendedDate}: {item.previousEndDate} → {item.newEndDate} (+{item.addedDays} ngày, phí {money(item.fee)})
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

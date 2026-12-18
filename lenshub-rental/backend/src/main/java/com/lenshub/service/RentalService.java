@@ -1,13 +1,19 @@
 package com.lenshub.service;
 
 import com.lenshub.dto.CreateRentalRequest;
+import com.lenshub.dto.ExtendRentalRequest;
+import com.lenshub.dto.ExtendRentalResponse;
 import com.lenshub.exception.ApiException;
 import com.lenshub.model.Device;
 import com.lenshub.model.DeviceCategory;
 import com.lenshub.model.Rental;
+import com.lenshub.model.RentalExtension;
 import com.lenshub.model.RentalStatus;
 import com.lenshub.repository.DeviceRepository;
+import com.lenshub.repository.RentalExtensionRepository;
 import com.lenshub.repository.RentalRepository;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
@@ -15,22 +21,29 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RentalService {
   public static final int MAX_RENTAL_DAYS = 14;
+  public static final int MAX_EXTENSION_COUNT = 2;
+  public static final int MAX_EXTENSION_DAYS = 7;
+  public static final int TIER1_EXTENSION_DAYS = 3;
   private static final List<RentalStatus> ACTIVE_STATUSES = List.of(RentalStatus.RESERVED, RentalStatus.PICKED_UP);
 
   private final RentalRepository rentalRepository;
   private final DeviceRepository deviceRepository;
+  private final RentalExtensionRepository rentalExtensionRepository;
   private final String configuredToday;
 
   public RentalService(
       RentalRepository rentalRepository,
       DeviceRepository deviceRepository,
+      RentalExtensionRepository rentalExtensionRepository,
       @Value("${lenshub.today:2026-12-21}") String configuredToday) {
     this.rentalRepository = rentalRepository;
     this.deviceRepository = deviceRepository;
+    this.rentalExtensionRepository = rentalExtensionRepository;
     this.configuredToday = configuredToday;
   }
 
@@ -116,9 +129,82 @@ public class RentalService {
     return rentalRepository.save(rental);
   }
 
+  private int roundVnd(BigDecimal amount) {
+    return amount.setScale(0, RoundingMode.HALF_UP).intValueExact();
+  }
+
   private boolean hasConflict(Long deviceId, LocalDate start, LocalDate end) {
+    return hasConflict(deviceId, null, start, end);
+  }
+
+  private boolean hasConflict(Long deviceId, Long excludeRentalId, LocalDate start, LocalDate end) {
     return rentalRepository.findByDeviceIdAndStatusIn(deviceId, ACTIVE_STATUSES).stream()
+        .filter(other -> excludeRentalId == null || !other.getId().equals(excludeRentalId))
         .anyMatch(other -> periodsOverlap(start, end, other.getStartDate(), other.getEndDate()));
+  }
+
+  @Transactional
+  public ExtendRentalResponse extendRental(Long rentalId, ExtendRentalRequest request) {
+    Rental rental = rentalRepository.findById(rentalId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Rental not found"));
+
+    LocalDate newEndDate = parseStrictDate(request == null ? null : request.getNewEndDate(), "newEndDate");
+
+    if (rental.getStatus() != RentalStatus.RESERVED && rental.getStatus() != RentalStatus.PICKED_UP) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only RESERVED or PICKED_UP rentals can be extended");
+    }
+    LocalDate today = getToday();
+    if (rental.getEndDate().isBefore(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Cannot extend an overdue rental");
+    }
+    if (rental.getExtensionCount() >= MAX_EXTENSION_COUNT) {
+      throw new ApiException(HttpStatus.CONFLICT, "Maximum extension limit (2) reached");
+    }
+
+    long addedDays = ChronoUnit.DAYS.between(rental.getEndDate(), newEndDate);
+    if (addedDays <= 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "newEndDate must be after current endDate");
+    }
+    if (addedDays > MAX_EXTENSION_DAYS) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "Each extension can add at most 7 days");
+    }
+
+    LocalDate extraStart = rental.getEndDate().plusDays(1);
+    if (hasConflict(rental.getDevice().getId(), rental.getId(), extraStart, newEndDate)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Device is already rented in the requested extension period");
+    }
+
+    int tier1Days = (int) Math.min(addedDays, TIER1_EXTENSION_DAYS);
+    int tier2Days = (int) Math.max(0L, addedDays - TIER1_EXTENSION_DAYS);
+    BigDecimal dailyRate = BigDecimal.valueOf(rental.getDevice().getDailyRate());
+    BigDecimal totalFee = dailyRate.multiply(BigDecimal.valueOf(tier1Days))
+        .add(dailyRate.multiply(BigDecimal.valueOf(tier2Days)).multiply(new BigDecimal("0.8")));
+    int fee = roundVnd(totalFee);
+
+    LocalDate previousEndDate = rental.getEndDate();
+    rental.setEndDate(newEndDate);
+    rental.setExtensionCount(rental.getExtensionCount() + 1);
+    rental.setExtensionFee(rental.getExtensionFee() + fee);
+    Rental saved = rentalRepository.save(rental);
+
+    RentalExtension extension = new RentalExtension();
+    extension.setRental(saved);
+    extension.setPreviousEndDate(previousEndDate);
+    extension.setNewEndDate(newEndDate);
+    extension.setAddedDays((int) addedDays);
+    extension.setFee(fee);
+    extension.setExtendedDate(today);
+    rentalExtensionRepository.save(extension);
+
+    List<RentalExtension> history = rentalExtensionRepository.findByRentalIdOrderByIdAsc(rentalId);
+    return new ExtendRentalResponse(saved, fee, history);
+  }
+
+  public List<RentalExtension> getRentalExtensions(Long rentalId) {
+    if (!rentalRepository.existsById(rentalId)) {
+      throw new ApiException(HttpStatus.NOT_FOUND, "Rental not found");
+    }
+    return rentalExtensionRepository.findByRentalIdOrderByIdAsc(rentalId);
   }
 
   public Rental createRental(CreateRentalRequest request) {
